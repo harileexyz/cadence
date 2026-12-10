@@ -21,6 +21,7 @@ import {
 } from "@/lib/analytics";
 
 const instagramViewLabels: Record<InstagramViewMetric, string> = {
+  total_views_count: "Total views across Instagram and Facebook, including promoted views",
   total_views: "Total views across Instagram and Facebook, including promoted views",
   crossposted_views: "Views across Instagram and Facebook",
   views: "Organic views on Instagram",

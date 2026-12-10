@@ -1,4 +1,4 @@
-export type InstagramViewMetric = "total_views" | "crossposted_views" | "views";
+export type InstagramViewMetric = "total_views_count" | "total_views" | "crossposted_views" | "views";
 
 export interface PostEngagementDTO {
   id: string;

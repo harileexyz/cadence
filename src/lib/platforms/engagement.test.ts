@@ -149,6 +149,7 @@ describe("engagement analytics fetchers", () => {
               { id: "ig_m_zero", media_type: "CAROUSEL_ALBUM" },
               { id: "ig_m_crossposted", media_type: "VIDEO", media_product_type: "REELS" },
               { id: "ig_m_organic", media_type: "VIDEO", media_product_type: "REELS" },
+              { id: "ig_m_media_total", media_type: "VIDEO", media_product_type: "REELS" },
             ],
           }),
           { status: 200 }
@@ -173,6 +174,12 @@ describe("engagement analytics fetchers", () => {
       // 4. IG insights requests for different media can finish in any order.
       .mockImplementation(async (input) => {
         const url = new URL(String(input));
+        if (url.searchParams.get("fields") === "total_views_count") {
+          if (url.pathname.endsWith("/ig_m_media_total")) {
+            return Response.json({ total_views_count: 347 });
+          }
+          return Response.json({});
+        }
         const id = url.pathname.split("/").at(-2);
         const metric = url.searchParams.get("metric");
         switch (`${id}:${metric}`) {
@@ -209,9 +216,9 @@ describe("engagement analytics fetchers", () => {
     expect(result.followersCount).toBe(3400);
     expect(result.totalPosts).toBe(42);
     expect(result.totalViews).toBeNull();
-    expect(result.recentPosts.map((post) => post.views)).toEqual([3070, null, null, 0, 9568, 56]);
+    expect(result.recentPosts.map((post) => post.views)).toEqual([3070, null, null, 0, 9568, 56, 347]);
     expect(result.recentPosts.map((post) => post.instagramViewMetric)).toEqual([
-      "total_views", undefined, undefined, "views", "crossposted_views", "views",
+      "total_views", undefined, undefined, "views", "crossposted_views", "views", "total_views_count",
     ]);
     const insightRequests = mockFetch.mock.calls
       .map(([url]) => new URL(String(url)))
@@ -220,6 +227,7 @@ describe("engagement analytics fetchers", () => {
       .map((url) => url.searchParams.get("metric"))).toEqual(["total_views"]);
     expect(insightRequests.filter((url) => url.pathname.endsWith("/ig_m_organic/insights"))
       .map((url) => url.searchParams.get("metric"))).toEqual(["total_views", "crossposted_views", "views"]);
+    expect(insightRequests.some((url) => url.pathname.endsWith("/ig_m_media_total/insights"))).toBe(false);
     expect(result.recentPosts[0].likes).toBe(245);
     expect(result.recentComments[0].authorName).toBe("@fan_account");
   });

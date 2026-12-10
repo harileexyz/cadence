@@ -435,19 +435,34 @@ export async function fetchInstagramEngagement(
       let insightErrorStatus: number | undefined;
       const loadPostViews = async (post: PostEngagement) => {
         const isReel = post.mediaType === "REELS";
-        const metrics: InstagramViewMetric[] = [];
+        const mediaEndpoint = `${graphBase}/${encodeURIComponent(post.id)}`;
+        const authParam = `access_token=${encodeURIComponent(accessToken)}`;
+        const metrics: Array<Exclude<InstagramViewMetric, "total_views_count">> = [];
         // Meta's aggregate matches Insights when Facebook and paid views are available.
         if (supportsTotalViews && (isReel || post.mediaType === "VIDEO")) {
+          try {
+            const response = await fetchFn(`${mediaEndpoint}?fields=total_views_count&${authParam}`, {
+              cache: "no-store",
+            });
+            if (response.ok) {
+              const media = (await response.json()) as { total_views_count?: unknown };
+              const views = parseViewCount(media.total_views_count);
+              if (views !== null) {
+                post.views = views;
+                post.instagramViewMetric = "total_views_count";
+                return;
+              }
+            }
+          } catch {
+            // Media totals are optional. Continue with Insights if the media request fails.
+          }
           metrics.push("total_views");
         }
         if (isReel) metrics.push("crossposted_views");
         metrics.push("views");
 
-        const insightsUrl = `${graphBase}/${encodeURIComponent(
-          post.id
-        )}/insights`;
         for (const name of metrics) {
-          const url = `${insightsUrl}?metric=${name}&access_token=${encodeURIComponent(accessToken)}`;
+          const url = `${mediaEndpoint}/insights?metric=${name}&${authParam}`;
           let response = await fetchFn(url, { cache: "no-store" });
           if (response.status === 429 || response.status >= 500) {
             response = await fetchFn(url, { cache: "no-store" });
