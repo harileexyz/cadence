@@ -48,7 +48,7 @@ import {
 import { readClientCache, writeClientCache } from "@/lib/mobileCache";
 
 type SortMode = "latest" | "views" | "likes" | "rate";
-const ENGAGEMENT_CACHE_KEY = "engagement-v2";
+const ENGAGEMENT_CACHE_KEY = "engagement-v3";
 
 export default function EngagementPage() {
   const initialData = readClientCache<EngagementResponse>(ENGAGEMENT_CACHE_KEY);

@@ -1,4 +1,5 @@
 import { Platform, type SocialAccount } from "@prisma/client";
+import type { InstagramViewMetric } from "@/lib/analytics";
 
 const YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3";
 const FB_GRAPH_BASE = "https://graph.facebook.com/v22.0";
@@ -16,6 +17,7 @@ export interface PostEngagement {
   url: string;
   publishedAt: string;
   views: number | null;
+  instagramViewMetric?: InstagramViewMetric;
   likes: number;
   comments: number;
 }
@@ -305,6 +307,7 @@ export async function fetchInstagramEngagement(
 
   try {
     const graphBase = getAccountGraphBase(account);
+    const supportsTotalViews = new URL(graphBase).hostname === "graph.facebook.com";
     const igId = account.externalAccountId;
 
     // 1. Profile stats
@@ -333,6 +336,7 @@ export async function fetchInstagramEngagement(
       id: string;
       caption?: string;
       media_type?: string;
+      media_product_type?: string;
       media_url?: string;
       thumbnail_url?: string;
       permalink?: string;
@@ -345,7 +349,7 @@ export async function fetchInstagramEngagement(
     let nextMediaUrl: string | undefined =
       `${graphBase}/${encodeURIComponent(
         igId
-      )}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count&limit=50&access_token=${encodeURIComponent(
+      )}/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count&limit=50&access_token=${encodeURIComponent(
         accessToken
       )}`;
 
@@ -375,7 +379,7 @@ export async function fetchInstagramEngagement(
         description: m.caption || null,
         thumbnailUrl: m.thumbnail_url || m.media_url || null,
         mediaUrl: m.media_url || null,
-        mediaType: m.media_type || null,
+        mediaType: m.media_product_type === "REELS" ? "REELS" : m.media_type || null,
         url: m.permalink || "https://www.instagram.com/",
         publishedAt: m.timestamp || new Date().toISOString(),
         views: null,
@@ -430,32 +434,52 @@ export async function fetchInstagramEngagement(
       const insightTargets = base.recentPosts.slice(0, 50);
       let insightErrorStatus: number | undefined;
       const loadPostViews = async (post: PostEngagement) => {
-        const url = `${graphBase}/${encodeURIComponent(
-          post.id
-        )}/insights?metric=views&access_token=${encodeURIComponent(accessToken)}`;
-        let response = await fetchFn(url, { cache: "no-store" });
-        if (response.status === 429 || response.status >= 500) {
-          response = await fetchFn(url, { cache: "no-store" });
+        const isReel = post.mediaType === "REELS";
+        const metrics: InstagramViewMetric[] = [];
+        // Meta's aggregate matches Insights when Facebook and paid views are available.
+        if (supportsTotalViews && (isReel || post.mediaType === "VIDEO")) {
+          metrics.push("total_views");
         }
-        if (!response.ok) {
-          insightErrorStatus ??= response.status;
-          return;
-        }
+        if (isReel) metrics.push("crossposted_views");
+        metrics.push("views");
 
-        const insights = (await response.json()) as {
-          data?: Array<{
-            name?: string;
-            period?: string;
-            values?: Array<{ value?: unknown }>;
-            total_value?: { value?: unknown };
-          }>;
-        };
-        const metric = insights.data?.find(
-          (item) => item.name === "views" && (item.period === "lifetime" || !item.period)
-        );
-        post.views =
-          parseViewCount(metric?.values?.[0]?.value) ??
-          parseViewCount(metric?.total_value?.value);
+        const insightsUrl = `${graphBase}/${encodeURIComponent(
+          post.id
+        )}/insights`;
+        for (const name of metrics) {
+          const url = `${insightsUrl}?metric=${name}&access_token=${encodeURIComponent(accessToken)}`;
+          let response = await fetchFn(url, { cache: "no-store" });
+          if (response.status === 429 || response.status >= 500) {
+            response = await fetchFn(url, { cache: "no-store" });
+          }
+          if (!response.ok) {
+            if (response.status === 429 || response.status >= 500) {
+              insightErrorStatus ??= response.status;
+              return;
+            }
+            if (name === "views") insightErrorStatus ??= response.status;
+            continue;
+          }
+
+          const insights = (await response.json()) as {
+            data?: Array<{
+              name?: string;
+              period?: string;
+              values?: Array<{ value?: unknown }>;
+              total_value?: { value?: unknown };
+            }>;
+          };
+          const metric = insights.data?.find(
+            (item) => item.name === name && (item.period === "lifetime" || !item.period)
+          );
+          const views = parseViewCount(metric?.values?.[0]?.value) ??
+            parseViewCount(metric?.total_value?.value);
+          if (views !== null) {
+            post.views = views;
+            post.instagramViewMetric = name;
+            return;
+          }
+        }
       };
 
       const BATCH_SIZE = 5;

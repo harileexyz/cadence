@@ -16,15 +16,24 @@ import {
   formatCompactNumber,
   formatRelativeDate,
   type CrossPlatformPair,
+  type InstagramViewMetric,
   type PostEngagementDTO,
 } from "@/lib/analytics";
 
-function PostViewCount({ views }: { views: number | null }) {
+const instagramViewLabels: Record<InstagramViewMetric, string> = {
+  total_views: "Total views across Instagram and Facebook, including promoted views",
+  crossposted_views: "Views across Instagram and Facebook",
+  views: "Organic views on Instagram",
+};
+
+function PostViewCount({ post }: { post: PostEngagementDTO }) {
+  const { views, instagramViewMetric } = post;
+  const label = instagramViewMetric ? instagramViewLabels[instagramViewMetric] : "Views";
   return (
-    <span className="inline-flex items-center gap-1" title={views === null ? "Views unavailable" : "Views"}>
+    <span className="inline-flex items-center gap-1" title={views === null ? "Views unavailable" : label}>
       <Eye aria-hidden="true" className="h-3 w-3 text-emerald-600" />
       {views?.toLocaleString() ?? "—"}
-      <span className="sr-only">{views === null ? "Views unavailable" : " views"}</span>
+      <span className="sr-only">{views === null ? "Views unavailable" : ` ${label.toLowerCase()}`}</span>
     </span>
   );
 }
@@ -169,7 +178,7 @@ export function CrossPlatformComparison({
                     {pair.youtube.accountName}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2.5 text-xs font-bold text-slate-900">
-                    <PostViewCount views={pair.youtube.views} />
+                    <PostViewCount post={pair.youtube} />
                     <span className="inline-flex items-center gap-1" title="Likes">
                       <Heart className="h-3 w-3 text-pink-500" />
                       {formatCompactNumber(pair.youtube.likes)}
@@ -198,7 +207,7 @@ export function CrossPlatformComparison({
                     {pair.instagram.accountName}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2.5 text-xs font-bold text-slate-900">
-                    <PostViewCount views={pair.instagram.views} />
+                    <PostViewCount post={pair.instagram} />
                     <span className="inline-flex items-center gap-1" title="Likes">
                       <Heart className="h-3 w-3 text-pink-500" />
                       {formatCompactNumber(pair.instagram.likes)}

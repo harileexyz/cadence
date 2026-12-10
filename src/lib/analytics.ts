@@ -1,3 +1,5 @@
+export type InstagramViewMetric = "total_views" | "crossposted_views" | "views";
+
 export interface PostEngagementDTO {
   id: string;
   platform: "YOUTUBE" | "INSTAGRAM";
@@ -11,6 +13,7 @@ export interface PostEngagementDTO {
   url: string;
   publishedAt: string;
   views: number | null;
+  instagramViewMetric?: InstagramViewMetric;
   likes: number;
   comments: number;
 }

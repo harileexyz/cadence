@@ -137,7 +137,8 @@ describe("engagement analytics fetchers", () => {
               {
                 id: "ig_m_1",
                 caption: "New Reel drop!",
-                media_type: "REELS",
+                media_type: "VIDEO",
+                media_product_type: "REELS",
                 permalink: "https://www.instagram.com/reel/123/",
                 timestamp: "2026-11-18T09:00:00Z",
                 like_count: 245,
@@ -146,6 +147,8 @@ describe("engagement analytics fetchers", () => {
               { id: "ig_m_pending", media_type: "VIDEO" },
               { id: "ig_m_wrong_metric", media_type: "IMAGE" },
               { id: "ig_m_zero", media_type: "CAROUSEL_ALBUM" },
+              { id: "ig_m_crossposted", media_type: "VIDEO", media_product_type: "REELS" },
+              { id: "ig_m_organic", media_type: "VIDEO", media_product_type: "REELS" },
             ],
           }),
           { status: 200 }
@@ -167,17 +170,28 @@ describe("engagement analytics fetchers", () => {
           { status: 200 }
         )
       )
-      // 4. IG insights for each media object
-      .mockResolvedValueOnce(
-        Response.json({ data: [{ name: "views", values: [{ value: 56 }] }] })
-      )
-      .mockResolvedValueOnce(Response.json({ data: [] }))
-      .mockResolvedValueOnce(
-        Response.json({ data: [{ name: "reach", values: [{ value: 25 }] }] })
-      )
-      .mockResolvedValueOnce(
-        Response.json({ data: [{ name: "views", period: "lifetime", total_value: { value: 0 } }] })
-      );
+      // 4. IG insights requests for different media can finish in any order.
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const id = url.pathname.split("/").at(-2);
+        const metric = url.searchParams.get("metric");
+        switch (`${id}:${metric}`) {
+          case "ig_m_1:total_views":
+            return Response.json({ data: [{ name: metric, period: "lifetime", total_value: { value: 3070 } }] });
+          case "ig_m_crossposted:crossposted_views":
+            return Response.json({ data: [{ name: metric, values: [{ value: 9568 }] }] });
+          case "ig_m_organic:crossposted_views":
+            return new Response(null, { status: 400 });
+          case "ig_m_organic:views":
+            return Response.json({ data: [{ name: metric, values: [{ value: 56 }] }] });
+          case "ig_m_wrong_metric:views":
+            return Response.json({ data: [{ name: "reach", values: [{ value: 25 }] }] });
+          case "ig_m_zero:views":
+            return Response.json({ data: [{ name: metric, total_value: { value: 0 } }] });
+          default:
+            return Response.json({ data: [] });
+        }
+      });
 
     const account = {
       id: "acc_ig",
@@ -195,13 +209,17 @@ describe("engagement analytics fetchers", () => {
     expect(result.followersCount).toBe(3400);
     expect(result.totalPosts).toBe(42);
     expect(result.totalViews).toBeNull();
-    expect(result.recentPosts.map((post) => post.views)).toEqual([56, null, null, 0]);
+    expect(result.recentPosts.map((post) => post.views)).toEqual([3070, null, null, 0, 9568, 56]);
+    expect(result.recentPosts.map((post) => post.instagramViewMetric)).toEqual([
+      "total_views", undefined, undefined, "views", "crossposted_views", "views",
+    ]);
     const insightRequests = mockFetch.mock.calls
       .map(([url]) => new URL(String(url)))
       .filter((url) => url.pathname.endsWith("/insights"));
-    expect(insightRequests.map((url) => url.searchParams.get("metric"))).toEqual([
-      "views", "views", "views", "views",
-    ]);
+    expect(insightRequests.filter((url) => url.pathname.endsWith("/ig_m_1/insights"))
+      .map((url) => url.searchParams.get("metric"))).toEqual(["total_views"]);
+    expect(insightRequests.filter((url) => url.pathname.endsWith("/ig_m_organic/insights"))
+      .map((url) => url.searchParams.get("metric"))).toEqual(["total_views", "crossposted_views", "views"]);
     expect(result.recentPosts[0].likes).toBe(245);
     expect(result.recentComments[0].authorName).toBe("@fan_account");
   });
