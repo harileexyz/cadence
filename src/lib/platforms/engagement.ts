@@ -55,6 +55,13 @@ function toInt(val: string | number | undefined | null): number {
   return 0;
 }
 
+function parseViewCount(value: unknown): number | null {
+  const count = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+    ? count
+    : null;
+}
+
 function getAccountGraphBase(account: SocialAccount): string {
   if (account.metadata && typeof account.metadata === "object") {
     const meta = account.metadata as Record<string, unknown>;
@@ -77,7 +84,7 @@ export async function fetchYouTubeEngagement(
     username: account.username,
     avatarUrl: account.avatarUrl,
     followersCount: 0,
-    totalViews: 0,
+    totalViews: null,
     totalPosts: 0,
     recentPosts: [],
     recentComments: [],
@@ -120,7 +127,7 @@ export async function fetchYouTubeEngagement(
     }
 
     base.followersCount = toInt(channel.statistics?.subscriberCount);
-    base.totalViews = toInt(channel.statistics?.viewCount);
+    base.totalViews = parseViewCount(channel.statistics?.viewCount);
     base.totalPosts = toInt(channel.statistics?.videoCount);
 
     const uploadsPlaylistId = channel.contentDetails?.relatedPlaylists?.uploads;
@@ -210,7 +217,7 @@ export async function fetchYouTubeEngagement(
               mediaType: "YOUTUBE_VIDEO",
               url: `https://www.youtube.com/watch?v=${v.id}`,
               publishedAt: v.snippet?.publishedAt || new Date().toISOString(),
-              views: toInt(v.statistics?.viewCount),
+              views: parseViewCount(v.statistics?.viewCount),
               likes: toInt(v.statistics?.likeCount),
               comments: toInt(v.statistics?.commentCount),
             });
@@ -419,85 +426,48 @@ export async function fetchInstagramEngagement(
         }
       }
 
-      // 4. Best-effort post views via Instagram Insights API (requires instagram_manage_insights)
-      // Graph API v22 supports `views` across Reels, Video, Image, and Carousel posts.
+      // 4. Best-effort lifetime views for individual posts via Instagram Insights.
       const insightTargets = base.recentPosts.slice(0, 50);
-      if (insightTargets.length > 0) {
-        let lastInsightError: string | null = null;
-        const viewsById = new Map<string, number>();
+      let insightErrorStatus: number | undefined;
+      const loadPostViews = async (post: PostEngagement) => {
+        const url = `${graphBase}/${encodeURIComponent(
+          post.id
+        )}/insights?metric=views&access_token=${encodeURIComponent(accessToken)}`;
+        let response = await fetchFn(url, { cache: "no-store" });
+        if (response.status === 429 || response.status >= 500) {
+          response = await fetchFn(url, { cache: "no-store" });
+        }
+        if (!response.ok) {
+          insightErrorStatus ??= response.status;
+          return;
+        }
 
-        const fetchPostViews = async (post: PostEngagement) => {
-          const metrics =
-            post.mediaType === "VIDEO" || post.mediaType === "REELS"
-              ? [
-                  "views",
-                  "plays",
-                  "ig_reels_aggregated_all_plays_count",
-                  "video_views",
-                  "impressions",
-                ]
-              : ["views", "impressions", "reach"];
-
-          for (const metric of metrics) {
-            const url = `${graphBase}/${encodeURIComponent(
-              post.id
-            )}/insights?metric=${metric}&access_token=${encodeURIComponent(
-              accessToken
-            )}`;
-            let insRes = await fetchFn(url, { cache: "no-store" });
-            if (insRes && (insRes.status === 429 || insRes.status >= 500)) {
-              insRes = await fetchFn(url, { cache: "no-store" });
-            }
-            if (!insRes) continue;
-            if (!insRes.ok) {
-              if (!lastInsightError) {
-                lastInsightError = `${insRes.status}: ${(await insRes.text().catch(() => "")).slice(0, 160)}`;
-              }
-              continue;
-            }
-            const insData = (await insRes.json()) as {
-              data?: Array<{
-                name?: string;
-                values?: Array<{ value?: number }>;
-                total_value?: { value?: number };
-              }>;
-            };
-            const firstMetric = insData.data?.[0];
-            const val =
-              firstMetric?.values?.[0]?.value ??
-              firstMetric?.total_value?.value;
-            if (typeof val === "number" && Number.isFinite(val)) {
-              return { id: post.id, views: val };
-            }
-          }
-          return null;
+        const insights = (await response.json()) as {
+          data?: Array<{
+            name?: string;
+            period?: string;
+            values?: Array<{ value?: unknown }>;
+            total_value?: { value?: unknown };
+          }>;
         };
+        const metric = insights.data?.find(
+          (item) => item.name === "views" && (item.period === "lifetime" || !item.period)
+        );
+        post.views =
+          parseViewCount(metric?.values?.[0]?.value) ??
+          parseViewCount(metric?.total_value?.value);
+      };
 
-        const BATCH_SIZE = 5;
-        for (let i = 0; i < insightTargets.length; i += BATCH_SIZE) {
-          const batch = insightTargets.slice(i, i + BATCH_SIZE);
-          const batchResults = await Promise.allSettled(
-            batch.map((post) => fetchPostViews(post))
-          );
-          for (const r of batchResults) {
-            if (r.status === "fulfilled" && r.value) {
-              viewsById.set(r.value.id, r.value.views);
-            }
-          }
-        }
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < insightTargets.length; i += BATCH_SIZE) {
+        const batch = insightTargets.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(batch.map(loadPostViews));
+      }
 
-        if (viewsById.size > 0) {
-          let summedViews = 0;
-          for (const v of viewsById.values()) summedViews += v;
-          base.totalViews = summedViews;
-          base.recentPosts = base.recentPosts.map((p) =>
-            viewsById.has(p.id) ? { ...p, views: viewsById.get(p.id)! } : p
-          );
-        } else if (lastInsightError) {
-          console.warn(
-            `[engagement] Instagram insights unavailable for ${account.displayName}: ${lastInsightError}`
-          );
-        }
+      if (insightErrorStatus !== undefined && insightTargets.every((post) => post.views === null)) {
+        console.warn(
+          `[engagement] Instagram insights unavailable for ${account.displayName} (${insightErrorStatus})`
+        );
       }
     }
 

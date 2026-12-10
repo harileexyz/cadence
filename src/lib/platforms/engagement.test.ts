@@ -36,7 +36,11 @@ describe("engagement analytics fetchers", () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
-            items: [{ contentDetails: { videoId: "vid_1" } }],
+            items: [
+              { contentDetails: { videoId: "vid_1" } },
+              { contentDetails: { videoId: "vid_pending" } },
+              { contentDetails: { videoId: "vid_zero" } },
+            ],
           }),
           { status: 200 }
         )
@@ -59,6 +63,8 @@ describe("engagement analytics fetchers", () => {
                   commentCount: "12",
                 },
               },
+              { id: "vid_pending", statistics: { likeCount: "1" } },
+              { id: "vid_zero", statistics: { viewCount: "0" } },
             ],
           }),
           { status: 200 }
@@ -103,7 +109,7 @@ describe("engagement analytics fetchers", () => {
     expect(result.error).toBeUndefined();
     expect(result.followersCount).toBe(1250);
     expect(result.totalViews).toBe(48200);
-    expect(result.recentPosts).toHaveLength(1);
+    expect(result.recentPosts.map((post) => post.views)).toEqual([5400, null, 0]);
     expect(result.recentPosts[0].likes).toBe(310);
     expect(result.recentComments).toHaveLength(1);
     expect(result.recentComments[0].text).toBe("Awesome video!");
@@ -137,6 +143,9 @@ describe("engagement analytics fetchers", () => {
                 like_count: 245,
                 comments_count: 1,
               },
+              { id: "ig_m_pending", media_type: "VIDEO" },
+              { id: "ig_m_wrong_metric", media_type: "IMAGE" },
+              { id: "ig_m_zero", media_type: "CAROUSEL_ALBUM" },
             ],
           }),
           { status: 200 }
@@ -158,14 +167,16 @@ describe("engagement analytics fetchers", () => {
           { status: 200 }
         )
       )
-      // 4. IG insights (views) for post 1
+      // 4. IG insights for each media object
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: [{ name: "views", values: [{ value: 56 }] }],
-          }),
-          { status: 200 }
-        )
+        Response.json({ data: [{ name: "views", values: [{ value: 56 }] }] })
+      )
+      .mockResolvedValueOnce(Response.json({ data: [] }))
+      .mockResolvedValueOnce(
+        Response.json({ data: [{ name: "reach", values: [{ value: 25 }] }] })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ data: [{ name: "views", period: "lifetime", total_value: { value: 0 } }] })
       );
 
     const account = {
@@ -183,8 +194,14 @@ describe("engagement analytics fetchers", () => {
     expect(result.error).toBeUndefined();
     expect(result.followersCount).toBe(3400);
     expect(result.totalPosts).toBe(42);
-    expect(result.totalViews).toBe(56);
-    expect(result.recentPosts[0].views).toBe(56);
+    expect(result.totalViews).toBeNull();
+    expect(result.recentPosts.map((post) => post.views)).toEqual([56, null, null, 0]);
+    const insightRequests = mockFetch.mock.calls
+      .map(([url]) => new URL(String(url)))
+      .filter((url) => url.pathname.endsWith("/insights"));
+    expect(insightRequests.map((url) => url.searchParams.get("metric"))).toEqual([
+      "views", "views", "views", "views",
+    ]);
     expect(result.recentPosts[0].likes).toBe(245);
     expect(result.recentComments[0].authorName).toBe("@fan_account");
   });

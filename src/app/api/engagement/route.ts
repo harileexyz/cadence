@@ -1,5 +1,6 @@
 import { Platform } from "@prisma/client";
 import { NextResponse } from "next/server";
+import { getLifetimeViews } from "@/lib/analytics";
 import { getCurrentUser } from "@/lib/auth";
 import {
   fetchInstagramEngagement,
@@ -78,7 +79,7 @@ export async function GET() {
           username: account.username,
           avatarUrl: account.avatarUrl,
           followersCount: 0,
-          totalViews: account.platform === Platform.YOUTUBE ? 0 : null,
+          totalViews: null,
           totalPosts: 0,
           recentPosts: [],
           recentComments: [],
@@ -105,18 +106,21 @@ export async function GET() {
 
   const totals = {
     totalFollowers: channelResults.reduce((sum, c) => sum + c.followersCount, 0),
-    totalViews: channelResults.reduce((sum, c) => sum + (c.totalViews ?? 0), 0),
+    totalViews: getLifetimeViews(channelResults),
     recentLikes: allPosts.reduce((sum, p) => sum + p.likes, 0),
     recentComments: allPosts.reduce((sum, p) => sum + p.comments, 0),
     totalPosts: channelResults.reduce((sum, c) => sum + c.totalPosts, 0),
   };
 
-  return NextResponse.json({
-    totals,
-    channels: channelResults,
-    recentPosts: allPosts,
-    recentComments: allComments,
-    crossPostLinks,
-    fetchedAt: new Date().toISOString(),
-  });
+  return NextResponse.json(
+    {
+      totals,
+      channels: channelResults,
+      recentPosts: allPosts,
+      recentComments: allComments,
+      crossPostLinks,
+      fetchedAt: new Date().toISOString(),
+    },
+    { headers: { "Cache-Control": "private, no-store" } }
+  );
 }

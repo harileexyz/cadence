@@ -156,7 +156,7 @@ export function ContentViewerModal({
                   Views
                 </p>
                 <p className="mt-0.5 text-sm font-bold text-slate-900">
-                  {post.views !== null ? formatCompactNumber(post.views) : "—"}
+                  {post.views?.toLocaleString() ?? "—"}
                 </p>
               </div>
               <div>

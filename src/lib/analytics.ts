@@ -64,7 +64,7 @@ export interface CrossPlatformPair {
 export interface EngagementResponse {
   totals: {
     totalFollowers: number;
-    totalViews: number;
+    totalViews: number | null;
     recentLikes: number;
     recentComments: number;
     totalPosts: number;
@@ -81,7 +81,7 @@ export interface ScopedSummary {
   totalViews: number | null;
   totalPosts: number;
   recentPostsCount: number;
-  recentViews: number;
+  recentViews: number | null;
   recentLikes: number;
   recentComments: number;
   avgViewsPerPost: number | null;
@@ -94,7 +94,7 @@ export interface ScopedSummary {
 export interface ChannelComputedStats {
   channel: ChannelEngagementDTO;
   posts: PostEngagementDTO[];
-  recentViews: number;
+  recentViews: number | null;
   recentLikes: number;
   recentComments: number;
   avgViewsPerPost: number | null;
@@ -122,26 +122,30 @@ export function formatPercent(rate: number | null): string {
   return `${rate.toFixed(2)}%`;
 }
 
+export function getLifetimeViews(channels: ChannelEngagementDTO[]): number | null {
+  if (channels.length === 0 || channels.some((channel) => channel.totalViews === null)) {
+    return null;
+  }
+  return channels.reduce((sum, channel) => sum + (channel.totalViews ?? 0), 0);
+}
+
 export function computeScopedSummary(
   channels: ChannelEngagementDTO[],
   posts: PostEngagementDTO[]
 ): ScopedSummary {
   const followers = channels.reduce((s, c) => s + c.followersCount, 0);
-  const hasAnyTotalViews = channels.some((c) => c.totalViews !== null);
-  const rawTotalViews = hasAnyTotalViews
-    ? channels.reduce((s, c) => s + (c.totalViews ?? 0), 0)
-    : null;
+  const totalViews = getLifetimeViews(channels);
   const totalPosts = channels.reduce((s, c) => s + c.totalPosts, 0);
 
   const postsWithViews = posts.filter((p) => p.views !== null);
-  const recentViews = postsWithViews.reduce((s, p) => s + (p.views ?? 0), 0);
-  const totalViews =
-    rawTotalViews !== null ? Math.max(rawTotalViews, recentViews) : null;
+  const recentViews = postsWithViews.length > 0
+    ? postsWithViews.reduce((s, p) => s + (p.views ?? 0), 0)
+    : null;
   const recentLikes = posts.reduce((s, p) => s + p.likes, 0);
   const recentComments = posts.reduce((s, p) => s + p.comments, 0);
 
   const avgViewsPerPost =
-    postsWithViews.length > 0
+    recentViews !== null
       ? Math.round(recentViews / postsWithViews.length)
       : null;
   const avgLikesPerPost =
@@ -150,7 +154,7 @@ export function computeScopedSummary(
   let engagementRate: number | null = null;
   let engagementRateLabel = "Interactions / views";
 
-  if (recentViews > 0) {
+  if (recentViews !== null && recentViews > 0) {
     const likesWithViews = postsWithViews.reduce((s, p) => s + p.likes, 0);
     const commentsWithViews = postsWithViews.reduce((s, p) => s + p.comments, 0);
     engagementRate = ((likesWithViews + commentsWithViews) / recentViews) * 100;

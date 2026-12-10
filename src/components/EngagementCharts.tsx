@@ -19,7 +19,7 @@ import {
 } from "@/lib/analytics";
 
 type PostChartMetric = "views" | "likes" | "comments" | "rate";
-type CompareMetric = "followers" | "totalViews" | "avgViews" | "recentLikes";
+type CompareMetric = "followers" | "recentViews" | "avgViews" | "recentLikes";
 
 export function MiniSparkline({
   values,
@@ -315,7 +315,7 @@ export function PostsPerformanceChart({
                 {selectedPost.views !== null && (
                   <span className="inline-flex items-center gap-1">
                     <Eye className="h-3.5 w-3.5 text-emerald-500" />
-                    {formatCompactNumber(selectedPost.views)}
+                    {selectedPost.views.toLocaleString()}
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1">
@@ -353,12 +353,8 @@ export function ChannelComparisonChart({
     const mapped = channelStats.map((cs) => {
       let value: number | null = 0;
       if (metric === "followers") value = cs.channel.followersCount;
-      else if (metric === "totalViews") {
-        value =
-          cs.channel.totalViews !== null
-            ? Math.max(cs.channel.totalViews, cs.recentViews)
-            : null;
-      } else if (metric === "avgViews") value = cs.avgViewsPerPost;
+      else if (metric === "recentViews") value = cs.recentViews;
+      else if (metric === "avgViews") value = cs.avgViewsPerPost;
       else value = cs.recentLikes;
       return { ...cs, value };
     });
@@ -391,7 +387,7 @@ export function ChannelComparisonChart({
         >
           <option value="followers">Subscribers / Followers</option>
           <option value="recentLikes">Recent Likes</option>
-          <option value="totalViews">Lifetime Views</option>
+          <option value="recentViews">Recent Post Views</option>
           <option value="avgViews">Avg Views / Post</option>
         </select>
       </div>

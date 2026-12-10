@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -45,20 +45,18 @@ import {
   type EngagementResponse,
   type PostEngagementDTO,
 } from "@/lib/analytics";
-import {
-  isClientCacheFresh,
-  readClientCache,
-  writeClientCache,
-} from "@/lib/mobileCache";
+import { readClientCache, writeClientCache } from "@/lib/mobileCache";
 
 type SortMode = "latest" | "views" | "likes" | "rate";
+const ENGAGEMENT_CACHE_KEY = "engagement-v2";
 
 export default function EngagementPage() {
-  const initialData = readClientCache<EngagementResponse>("engagement");
+  const initialData = readClientCache<EngagementResponse>(ENGAGEMENT_CACHE_KEY);
   const [data, setData] = useState<EngagementResponse | null>(() => initialData);
   const [loading, setLoading] = useState(() => initialData === null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const engagementRequest = useRef<AbortController | null>(null);
 
   const [selectedPlatform, setSelectedPlatform] = useState<
     "ALL" | "YOUTUBE" | "INSTAGRAM"
@@ -110,10 +108,17 @@ export default function EngagementPage() {
   );
 
   const loadEngagement = useCallback(async (isRefresh = false) => {
+    engagementRequest.current?.abort();
+    const request = new AbortController();
+    engagementRequest.current = request;
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
-      const res = await fetch("/api/engagement");
+      const res = await fetch("/api/engagement", {
+        cache: "no-store",
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
       if (res.status === 401) {
         window.location.href = "/login";
         return;
@@ -123,8 +128,9 @@ export default function EngagementPage() {
         throw new Error(body.error || "Failed to load engagement stats");
       }
       const payload = (await res.json()) as EngagementResponse;
+      if (request.signal.aborted) return;
       setData(payload);
-      writeClientCache("engagement", payload);
+      writeClientCache(ENGAGEMENT_CACHE_KEY, payload);
       if (typeof window !== "undefined") {
         const acc = new URLSearchParams(window.location.search).get("account");
         if (acc) {
@@ -133,19 +139,21 @@ export default function EngagementPage() {
         }
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load engagement stats"
-      );
+      if (!request.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Failed to load engagement stats");
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!request.signal.aborted) {
+        engagementRequest.current = null;
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (!isClientCacheFresh("engagement", 120_000)) {
-      void loadEngagement(false);
-    }
+    void loadEngagement();
+    return () => engagementRequest.current?.abort();
   }, [loadEngagement]);
 
   const platformChannels = useMemo(() => {
@@ -194,6 +202,8 @@ export default function EngagementPage() {
     () => computeScopedSummary(scopedChannels, scopedPosts),
     [scopedChannels, scopedPosts]
   );
+  const showRecentViews = scopedChannels.some((channel) => channel.platform === "INSTAGRAM");
+  const headlineViews = showRecentViews ? scopedSummary.recentViews : scopedSummary.totalViews;
 
   const filteredPosts = useMemo(() => {
     const q = postQuery.trim().toLowerCase();
@@ -206,7 +216,7 @@ export default function EngagementPage() {
       : scopedPosts;
 
     return [...list].sort((a, b) => {
-      if (sortBy === "views") return (b.views ?? 0) - (a.views ?? 0);
+      if (sortBy === "views") return (b.views ?? -1) - (a.views ?? -1);
       if (sortBy === "likes") return b.likes - a.likes;
       if (sortBy === "rate") {
         return (getPostEngagementRate(b) ?? -1) - (getPostEngagementRate(a) ?? -1);
@@ -261,17 +271,9 @@ export default function EngagementPage() {
       {/* Top Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Analytics & Engagement
-            </h1>
-            {data && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                Live
-              </span>
-            )}
-          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Analytics & Engagement
+          </h1>
           <p className="mt-1 text-sm text-slate-600">
             Track cross-channel growth or drill into any individual account&apos;s performance.
           </p>
@@ -574,16 +576,14 @@ export default function EngagementPage() {
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:p-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-500">
-                  {activeChannel ? "Channel Views" : "Lifetime Views"}
+                  {showRecentViews ? "Recent Post Views" : "Lifetime Views"}
                 </span>
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
                   <Eye className="h-4 w-4" />
                 </span>
               </div>
               <p className="mt-2.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                {scopedSummary.totalViews !== null
-                  ? formatCompactNumber(scopedSummary.totalViews)
-                  : "—"}
+                {headlineViews !== null ? formatCompactNumber(headlineViews) : "—"}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {scopedSummary.avgViewsPerPost !== null ? (
@@ -592,10 +592,10 @@ export default function EngagementPage() {
                     <span className="font-semibold text-emerald-700">
                       {formatCompactNumber(scopedSummary.avgViewsPerPost)}
                     </span>{" "}
-                    / recent post
+                    / recent post with views
                   </>
                 ) : (
-                  "Views tracked on YouTube"
+                  "No recent post views available"
                 )}
               </p>
             </div>
@@ -703,9 +703,7 @@ export default function EngagementPage() {
                             {scopedSummary.topPost.views !== null && (
                               <span className="inline-flex items-center gap-1">
                                 <Eye className="h-3.5 w-3.5 text-emerald-500" />
-                                {formatCompactNumber(
-                                  scopedSummary.topPost.views
-                                )}
+                                {scopedSummary.topPost.views.toLocaleString()}
                               </span>
                             )}
                             <span className="inline-flex items-center gap-1">
@@ -785,6 +783,7 @@ export default function EngagementPage() {
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {channelStats.map((cs) => {
                   const ch = cs.channel;
+                  const views = ch.platform === "YOUTUBE" ? ch.totalViews : cs.recentViews;
                   const sparkColor =
                     ch.platform === "YOUTUBE" ? "#ef4444" : "#ec4899";
 
@@ -860,14 +859,10 @@ export default function EngagementPage() {
                               </div>
                               <div className="rounded-xl bg-slate-50/80 px-3 py-2">
                                 <p className="text-[10px] font-medium text-slate-500">
-                                  Total Views
+                                  {ch.platform === "YOUTUBE" ? "Lifetime Views" : "Recent Post Views"}
                                 </p>
                                 <p className="mt-0.5 text-sm font-bold text-slate-900">
-                                  {ch.totalViews !== null
-                                    ? formatCompactNumber(
-                                        Math.max(ch.totalViews, cs.recentViews)
-                                      )
-                                    : "—"}
+                                  {views !== null ? formatCompactNumber(views) : "—"}
                                 </p>
                               </div>
                               <div className="rounded-xl bg-slate-50/80 px-3 py-2">
@@ -1103,7 +1098,7 @@ export default function EngagementPage() {
                               title="Views"
                             >
                               <Eye className="h-3.5 w-3.5 text-emerald-500" />
-                              {formatCompactNumber(post.views)}
+                              {post.views.toLocaleString()}
                             </span>
                           )}
                           <span

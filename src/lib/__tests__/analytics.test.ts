@@ -104,10 +104,22 @@ describe("analytics helpers", () => {
     const summary = computeScopedSummary([igChannel], igPosts);
 
     expect(summary.totalViews).toBeNull();
+    expect(summary.recentViews).toBeNull();
     expect(summary.avgViewsPerPost).toBeNull();
     // (80 + 20) / 1000 followers = 10%
     expect(summary.engagementRate).toBeCloseTo(10, 2);
     expect(summary.engagementRateLabel).toContain("followers");
+  });
+
+  it("keeps recent post views separate from lifetime channel views", () => {
+    const instagramPost = { ...samplePosts[2], views: 300 };
+    const mixed = computeScopedSummary([ytChannel, igChannel], [...samplePosts.slice(0, 2), instagramPost]);
+    expect(mixed.totalViews).toBeNull();
+    expect(mixed.recentViews).toBe(1800);
+
+    const youtube = computeScopedSummary([{ ...ytChannel, totalViews: 800 }], samplePosts.slice(0, 2));
+    expect(youtube.totalViews).toBe(800);
+    expect(youtube.recentViews).toBe(1500);
   });
 
   it("computes chronological sparkline values per channel", () => {
